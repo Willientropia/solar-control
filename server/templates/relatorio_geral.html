@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Relatório Geral - {{ nome }} - {{ periodo }}</title>
+<style>
+  @page { size: A4 landscape; margin: 10mm; @bottom-right { content: "Página " counter(page) " de " counter(pages); font: 8px Arial, sans-serif; color: #888; } }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: Arial, sans-serif; color: #333; font-size: 10px; }
+
+  .header { display: flex; align-items: center; padding: 6px 4px 10px; border-bottom: 3px solid #f97316; margin-bottom: 14px; }
+  .header .logo { width: 58px; height: 58px; border-radius: 50%; margin-right: 14px; }
+  .header-content { flex: 1; }
+  .header-text { font-size: 19px; font-weight: bold; color: #003366; }
+  .header-subtitle { font-size: 13px; color: #666; margin-top: 3px; }
+  .periodo { background: #f97316; color: #fff; padding: 8px 15px; border-radius: 5px; font-weight: bold; font-size: 14px; }
+
+  .section-title { background: #003366; color: #fff; padding: 7px 12px; font-size: 12px; font-weight: bold; margin: 14px 0 8px; border-radius: 5px; }
+
+  /* Destaque: quanto entrou, quanto foi pago, quanto sobrou */
+  .destaque { display: flex; gap: 12px; }
+  .box { flex: 1; text-align: center; padding: 12px 8px; border-radius: 10px; border: 2px solid transparent; }
+  .box .lbl { font-size: 11px; font-weight: bold; letter-spacing: .3px; }
+  .box .val { font-size: 24px; font-weight: bold; margin-top: 4px; }
+  .box .sub { font-size: 9.5px; margin-top: 4px; }
+  .box.receita { border-color: #22c55e; color: #15803d; }
+  .box.despesa { border-color: #ef4444; color: #b91c1c; }
+  .box.lucro { background: #f97316; border-color: #f97316; color: #fff; }
+  .box.lucro.negativo { background: #b91c1c; border-color: #b91c1c; }
+  .box .op { font-size: 9.5px; color: #666; }
+
+  .info { display: flex; gap: 8px; margin-top: 10px; }
+  .info > div { flex: 1; border: 1.5px solid #f9731655; border-radius: 8px; padding: 6px; text-align: center; }
+  .info .l { font-size: 9px; color: #666; }
+  .info .v { font-size: 13px; font-weight: bold; color: #003366; margin-top: 2px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 9.5px; }
+  th, td { border: 1px solid #ddd; padding: 4.5px 5px; text-align: right; }
+  th { background: #00bfff; color: #fff; font-weight: bold; text-align: center; }
+  th.th-lucro { background: #22c55e; }
+  td.l, th.l { text-align: left; }
+  tbody tr:nth-child(even) { background: #f9f9f9; }
+  .mono { font-family: "DejaVu Sans Mono", monospace; }
+  .verde { color: #15803d; font-weight: bold; }
+  .vermelho { color: #b91c1c; font-weight: bold; }
+  .total-row td { font-weight: bold; background: #e0f2fe !important; }
+  .grupo td { background: #003366 !important; color: #fff; font-weight: bold; text-align: left; font-size: 10px; }
+  .grupo .uc { font-weight: normal; opacity: .8; margin-left: 6px; }
+  .sub-row td { font-weight: bold; background: #fff7ed !important; }
+  .aviso { font-size: 9px; color: #b45309; margin: 4px 0 0; }
+  .clientes { page-break-before: always; }
+  tr { page-break-inside: avoid; }
+
+  .footer { margin-top: 18px; padding-top: 8px; border-top: 2px solid #ddd; font-size: 9px; color: #666; text-align: center; }
+</style>
+</head>
+<body>
+  <header class="header">
+    <img src="{{ logo_base64 }}" alt="Sol Tech Energia Solar" class="logo">
+    <div class="header-content">
+      <div class="header-text">Sol Tech Energia Solar</div>
+      <div class="header-subtitle">Relatório Geral · {{ nome }} · {{ usinas|length }} usina{% if usinas|length != 1 %}s{% endif %}</div>
+    </div>
+    <div class="periodo">{{ periodo }}</div>
+  </header>
+
+  <div class="section-title">RESUMO FINANCEIRO DO MÊS</div>
+  <div class="destaque">
+    <div class="box receita">
+      <div class="lbl">ENTROU NA CONTA</div>
+      <div class="val">R$ {{ receita }}</div>
+      <div class="sub">pago pelos clientes ({{ faturas_incluidas }} faturas)</div>
+    </div>
+    <div class="box despesa">
+      <div class="lbl">PAGO À EQUATORIAL</div>
+      <div class="val">R$ {{ equatorial }}</div>
+      <div class="sub">soma das contas de energia</div>
+    </div>
+    <div class="box lucro{% if lucro_negativo %} negativo{% endif %}">
+      <div class="lbl">LUCRO {% if tem_ajustes %}LÍQUIDO {% endif %}DO MÊS</div>
+      <div class="val">R$ {{ lucro_liquido }}</div>
+      <div class="sub">{% if tem_ajustes %}bruto R$ {{ lucro_bruto }} · ajustes {{ ajustes_total }}{% else %}{{ usinas|length }} usinas somadas{% endif %}</div>
+    </div>
+  </div>
+  <div class="info">
+    <div><div class="l">Geração total</div><div class="v">{{ kwh_gerado }} kWh</div></div>
+    <div><div class="l">% do previsto ({{ kwh_previsto }} kWh)</div><div class="v">{{ pct_previsto }}</div></div>
+    <div><div class="l">kWh compensado nos clientes</div><div class="v">{{ kwh_compensado }} kWh</div></div>
+    <div><div class="l">Saldo dos clientes</div><div class="v">{{ saldo_kwh }} kWh</div></div>
+    <div><div class="l">Preço do kWh no mês</div><div class="v">R$ {{ preco_kwh }}</div></div>
+    <div><div class="l">Economia dos clientes</div><div class="v">R$ {{ economia }}</div></div>
+    <div><div class="l">Clientes</div><div class="v">{{ clientes }}</div></div>
+  </div>
+
+  <div class="section-title">RESUMO POR USINA</div>
+  <table>
+    <thead>
+      <tr>
+        <th class="l">Usina</th>
+        <th>Potência (kWp)</th>
+        <th>Prevista (kWh)</th>
+        <th>Gerada (kWh)</th>
+        <th>% Prev.</th>
+        <th>Faturas</th>
+        <th>Entrou na conta</th>
+        <th>Pago Equatorial</th>
+        <th class="th-lucro">Lucro</th>
+        {% if tem_ajustes %}<th>Ajustes</th><th class="th-lucro">Lucro líquido</th>{% endif %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for u in usinas %}
+      <tr>
+        <td class="l"><b>{{ u.nome }}</b> <span style="color:#888">UC {{ u.uc }}</span></td>
+        <td class="mono">{{ u.potencia }}</td>
+        <td class="mono">{{ u.previsto }}</td>
+        <td class="mono">{{ u.gerado }}</td>
+        <td class="mono">{{ u.percentual }}</td>
+        <td class="mono">{{ u.faturas }}</td>
+        <td class="mono">R$ {{ u.receita }}</td>
+        <td class="mono">R$ {{ u.equatorial }}</td>
+        <td class="mono verde">R$ {{ u.lucro }}</td>
+        {% if tem_ajustes %}<td class="mono">{{ u.ajustes }}</td><td class="mono verde">R$ {{ u.lucro_liquido }}</td>{% endif %}
+      </tr>
+      {% endfor %}
+      <tr class="total-row">
+        <td class="l">TOTAL</td>
+        <td></td>
+        <td class="mono">{{ kwh_previsto }}</td>
+        <td class="mono">{{ kwh_gerado }}</td>
+        <td class="mono">{{ pct_previsto }}</td>
+        <td class="mono">{{ faturas_incluidas }}</td>
+        <td class="mono">R$ {{ receita }}</td>
+        <td class="mono">R$ {{ equatorial }}</td>
+        <td class="mono verde">R$ {{ lucro_bruto }}</td>
+        {% if tem_ajustes %}<td class="mono">{{ ajustes_total }}</td><td class="mono verde">R$ {{ lucro_liquido }}</td>{% endif %}
+      </tr>
+    </tbody>
+  </table>
+  {% for u in usinas %}{% if u.sem_fatura %}
+  <p class="aviso">⚠ {{ u.nome }}: sem fatura em {{ periodo }} — {{ u.sem_fatura|join(", ") }}</p>
+  {% endif %}{% endfor %}
+  {% if faturas_excluidas %}<p class="aviso">{{ faturas_excluidas }} fatura(s) do mês ficaram fora deste relatório.</p>{% endif %}
+
+  {% if tem_ajustes %}
+  <div class="section-title">AJUSTES / DESPESAS</div>
+  <table>
+    <thead>
+      <tr><th class="l">Descrição</th><th class="l">Origem</th><th class="l">Regra</th><th>Valor</th></tr>
+    </thead>
+    <tbody>
+      {% for a in ajustes %}
+      <tr>
+        <td class="l">{{ a.label }}</td>
+        <td class="l">{{ a.origem }}</td>
+        <td class="l">{{ a.regra }}</td>
+        <td class="mono {% if a.sinal == 'receita' %}verde{% else %}vermelho{% endif %}">{% if a.sinal == 'receita' %}+{% else %}−{% endif %} R$ {{ a.valor }}</td>
+      </tr>
+      {% endfor %}
+      <tr class="total-row"><td class="l" colspan="3">TOTAL DE AJUSTES</td><td class="mono">{{ ajustes_total }}</td></tr>
+    </tbody>
+  </table>
+  {% endif %}
+
+  <div class="clientes">
+  <div class="section-title">CLIENTES POR USINA</div>
+  <table>
+    <thead>
+      <tr>
+        <th class="l">Nº Contrato</th>
+        <th class="l">Cliente</th>
+        <th>UC</th>
+        <th>Desconto</th>
+        <th>Consumo (kWh)</th>
+        <th>Saldo (kWh)</th>
+        <th>Preço kWh</th>
+        <th>Entrou na conta</th>
+        <th>Pago Equatorial</th>
+        <th class="th-lucro">Lucro</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for u in usinas %}
+      <tr class="grupo"><td colspan="10">{{ u.nome }}<span class="uc">UC {{ u.uc }} · {{ u.clientes|length }} cliente{% if u.clientes|length != 1 %}s{% endif %}</span></td></tr>
+      {% for c in u.clientes %}
+      <tr>
+        <td class="l mono">{{ c.contrato }}</td>
+        <td class="l">{{ c.nome }}</td>
+        <td class="mono">{{ c.uc }}</td>
+        <td class="mono">{{ c.desconto }}%</td>
+        <td class="mono">{{ c.consumo }}</td>
+        <td class="mono">{{ c.saldo }}</td>
+        <td class="mono">{{ c.preco }}</td>
+        <td class="mono">R$ {{ c.receita }}</td>
+        <td class="mono">R$ {{ c.equatorial }}</td>
+        <td class="mono verde">R$ {{ c.lucro }}</td>
+      </tr>
+      {% else %}
+      <tr><td class="l" colspan="10" style="color:#888">Nenhuma fatura incluída neste mês.</td></tr>
+      {% endfor %}
+      <tr class="sub-row">
+        <td class="l" colspan="4">Subtotal {{ u.nome }}</td>
+        <td class="mono">{{ u.sub_consumo }}</td>
+        <td class="mono">{{ u.sub_saldo }}</td>
+        <td></td>
+        <td class="mono">R$ {{ u.sub_receita }}</td>
+        <td class="mono">R$ {{ u.sub_equatorial }}</td>
+        <td class="mono verde">R$ {{ u.sub_lucro }}</td>
+      </tr>
+      {% endfor %}
+      <tr class="total-row">
+        <td class="l" colspan="4">TOTAL GERAL</td>
+        <td class="mono">{{ kwh_compensado }}</td>
+        <td class="mono">{{ saldo_kwh }}</td>
+        <td></td>
+        <td class="mono">R$ {{ receita }}</td>
+        <td class="mono">R$ {{ equatorial }}</td>
+        <td class="mono verde">R$ {{ lucro_bruto }}</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="footer">
+    <p>Relatório gerado automaticamente pelo sistema Sol Tech Energia Solar · Emissão: {{ data_emissao }}</p>
+  </div>
+</body>
+</html>
