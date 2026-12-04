@@ -4,8 +4,9 @@ import { storage } from "./storage";
 import { setupAuth, registerAuthRoutes } from "./replit_integrations/auth";
 import { ExcelService } from "./services/excel-service";
 import { buildDashboardOverview } from "./services/dashboard-service";
+import { buildRelatorioGeral } from "./services/relatorio-geral-service";
 import ExcelJS from "exceljs";
-import { insertUsinaSchema, insertClienteSchema, insertFaturaSchema, insertGeracaoMensalSchema, relatorioColunasSchema, relatorioResumoBoxesSchema, itemExtraSchema, type RelatorioColunas, type RelatorioResumoBoxes, type ItemExtra } from "@shared/schema";
+import { insertUsinaSchema, insertClienteSchema, insertFaturaSchema, insertGeracaoMensalSchema, relatorioColunasSchema, relatorioResumoBoxesSchema, itemExtraSchema, itemExtraGeralSchema, insertRelatorioGeralSchema, type RelatorioColunas, type RelatorioResumoBoxes, type ItemExtra } from "@shared/schema";
 import { z } from "zod";
 import multer from "multer";
 import { spawn } from "child_process";
@@ -1205,6 +1206,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   const RELATORIO_DIRS: Record<string, string> = {
     usina: "relatorios",
     cliente: "relatorios_clientes",
+    geral: "relatorios_gerais",
   };
 
   app.get("/api/relatorios/download/:tipo/:filename", requireAuthOrQuery, (req, res) => {
@@ -2572,105 +2574,202 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     }
   });
 
-  // ==================== RELATÓRIOS (Admin Only) ====================
-  async function buildRelatorio(usinaId?: string, periodo?: string) {
-    // Get all faturas
-    const todasFaturas = await storage.getFaturas();
+  // ==================== RELATÓRIO GERAL (várias usinas, Admin Only) ====================
+  // Junta as faturas de um mês de várias usinas num relatório só, com despesas
+  // e escolha de faturas próprias. Nenhuma rota aqui altera faturas, clientes
+  // ou usinas: só a tabela relatorios_gerais.
+  const relatorioGeralUpdateSchema = z.object({
+    nome: z.string().trim().min(1, "Nome é obrigatório").optional(),
+    usinaIds: z.array(z.string()).min(1, "Selecione ao menos uma usina").optional(),
+    itensExtras: z.array(itemExtraGeralSchema).optional(),
+    incluirExtrasUsinas: z.boolean().optional(),
+  });
 
-    // Filter by usina if specified
-    let faturasFiltradas = todasFaturas;
-    if (usinaId && usinaId !== "all") {
-      const clientesUsina = await storage.getClientesByUsina(usinaId);
-      const clienteIds = new Set(clientesUsina.map(c => c.id));
-      faturasFiltradas = todasFaturas.filter(f => clienteIds.has(f.clienteId));
-    }
+  const periodoDaQuery = (v: unknown): string =>
+    typeof v === "string" && v.trim() ? normalizeMonthReference(v) : getCurrentMonthRef();
 
-    // Filter by period if specified
-    if (periodo) {
-      faturasFiltradas = faturasFiltradas.filter(f => f.mesReferencia === periodo);
-    }
-
-    // Calculate totals
-    const lucroTotal = faturasFiltradas.reduce((acc, f) => acc + parseFloat(f.lucro || "0"), 0);
-    const economiaTotalClientes = faturasFiltradas.reduce((acc, f) => acc + parseFloat(f.economia || "0"), 0);
-    const kwhDistribuido = faturasFiltradas.reduce((acc, f) => acc + parseFloat(f.consumoScee || "0"), 0);
-    const saldoCreditos = faturasFiltradas.reduce((acc, f) => acc + parseFloat(f.saldoKwh || "0"), 0);
-
-    // Group by client
-    const clienteMap = new Map<string, typeof faturasFiltradas>();
-    faturasFiltradas.forEach(f => {
-      const key = f.clienteId;
-      if (!clienteMap.has(key)) {
-        clienteMap.set(key, []);
-      }
-      clienteMap.get(key)!.push(f);
-    });
-
-    const detalhamentoPorCliente = Array.from(clienteMap.entries()).map(([clienteId, faturas]) => {
-      const cliente = faturas[0].cliente;
-      return {
-        clienteNome: cliente?.nome || "Cliente",
-        unidadeConsumidora: cliente?.unidadeConsumidora || "-",
-        consumoTotal: faturas.reduce((acc, f) => acc + parseFloat(f.consumoScee || "0"), 0),
-        valorPago: faturas.reduce((acc, f) => acc + parseFloat(f.valorComDesconto || "0"), 0),
-        economia: faturas.reduce((acc, f) => acc + parseFloat(f.economia || "0"), 0),
-        lucro: faturas.reduce((acc, f) => acc + parseFloat(f.lucro || "0"), 0),
-      };
-    });
-
-    return {
-      lucroTotal,
-      economiaTotalClientes,
-      kwhDistribuido,
-      saldoCreditos,
-      clientesAtendidos: clienteMap.size,
-      faturasProcessadas: faturasFiltradas.length,
-      detalhamentoPorCliente,
-    };
-  }
-
-  app.get("/api/relatorios", requireAuth, requireAdmin, async (req, res) => {
+  app.get("/api/relatorios-gerais", requireAuth, requireAdmin, async (_req, res) => {
     try {
-      const { usinaId, periodo } = req.query;
-      res.json(await buildRelatorio(usinaId as string, periodo as string));
+      res.json(await storage.getRelatoriosGerais());
     } catch (error) {
-      console.error("Error generating report:", error);
-      res.status(500).json({ message: "Failed to generate report" });
+      console.error("Error listing relatórios gerais:", error);
+      res.status(500).json({ message: "Falha ao listar relatórios gerais" });
     }
   });
 
-  // Exporta o detalhamento em CSV pelo servidor. O download precisa vir com
-  // Content-Disposition porque no iOS/PWA o <a download> de um Blob é ignorado.
-  app.get("/api/relatorios/export.csv", requireAuthOrQuery, requireAdmin, async (req, res) => {
+  app.post("/api/relatorios-gerais", requireAuth, requireAdmin, async (req: any, res) => {
     try {
-      const { usinaId, periodo } = req.query;
-      const relatorio = await buildRelatorio(usinaId as string, periodo as string);
+      const data = insertRelatorioGeralSchema.parse({
+        nome: req.body?.nome,
+        usinaIds: req.body?.usinaIds,
+        itensExtras: req.body?.itensExtras ?? [],
+        faturasOverride: {},
+        incluirExtrasUsinas: req.body?.incluirExtrasUsinas ?? true,
+      });
+      const rel = await storage.createRelatorioGeral(data);
+      await logAction(req.userId, "criar", "relatorio_geral", rel.id, { nome: rel.nome, usinaIds: rel.usinaIds });
+      res.status(201).json(rel);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: error.errors[0]?.message || "Dados inválidos", errors: error.errors });
+      }
+      console.error("Error creating relatório geral:", error);
+      res.status(500).json({ message: "Falha ao criar relatório geral" });
+    }
+  });
 
-      const escapeCsv = (v: string | number) => {
-        const s = String(v);
-        return /[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  app.patch("/api/relatorios-gerais/:id", requireAuth, requireAdmin, async (req: any, res) => {
+    try {
+      const data = relatorioGeralUpdateSchema.parse(req.body);
+      const rel = await storage.updateRelatorioGeral(req.params.id, data);
+      if (!rel) return res.status(404).json({ message: "Relatório geral não encontrado" });
+      await logAction(req.userId, "editar", "relatorio_geral", rel.id, { campos: Object.keys(data) });
+      res.json(rel);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: error.errors[0]?.message || "Dados inválidos", errors: error.errors });
+      }
+      console.error("Error updating relatório geral:", error);
+      res.status(500).json({ message: "Falha ao salvar relatório geral" });
+    }
+  });
+
+  app.delete("/api/relatorios-gerais/:id", requireAuth, requireAdmin, async (req: any, res) => {
+    try {
+      const rel = await storage.getRelatorioGeral(req.params.id);
+      if (!rel) return res.status(404).json({ message: "Relatório geral não encontrado" });
+      await storage.deleteRelatorioGeral(req.params.id);
+      await logAction(req.userId, "excluir", "relatorio_geral", req.params.id, { nome: rel.nome });
+      res.status(204).send();
+    } catch (error) {
+      console.error("Error deleting relatório geral:", error);
+      res.status(500).json({ message: "Falha ao excluir relatório geral" });
+    }
+  });
+
+  // Inclui/exclui uma fatura só deste relatório. incluir = null volta a seguir a usina.
+  app.put("/api/relatorios-gerais/:id/faturas/:faturaId", requireAuth, requireAdmin, async (req: any, res) => {
+    try {
+      const { incluir } = z.object({ incluir: z.boolean().nullable() }).parse(req.body);
+      const fatura = await storage.getFatura(req.params.faturaId);
+      if (!fatura) return res.status(404).json({ message: "Fatura não encontrada" });
+      const rel = await storage.setRelatorioGeralFatura(req.params.id, fatura.id, incluir);
+      if (!rel) return res.status(404).json({ message: "Relatório geral não encontrado" });
+      await logAction(req.userId, "editar", "relatorio_geral", rel.id, { faturaId: fatura.id, incluir });
+      res.json({ success: true });
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: "Dados inválidos", errors: error.errors });
+      }
+      console.error("Error toggling fatura no relatório geral:", error);
+      res.status(500).json({ message: "Falha ao atualizar fatura no relatório" });
+    }
+  });
+
+  app.get("/api/relatorios-gerais/:id/dados", requireAuth, requireAdmin, async (req, res) => {
+    try {
+      const rel = await storage.getRelatorioGeral(req.params.id);
+      if (!rel) return res.status(404).json({ message: "Relatório geral não encontrado" });
+      res.json(await buildRelatorioGeral(rel, periodoDaQuery(req.query.periodo)));
+    } catch (error) {
+      console.error("Error building relatório geral:", error);
+      res.status(500).json({ message: "Falha ao montar relatório geral" });
+    }
+  });
+
+  app.get("/api/relatorios-gerais/:id/export.csv", requireAuthOrQuery, requireAdmin, async (req, res) => {
+    try {
+      const rel = await storage.getRelatorioGeral(req.params.id);
+      if (!rel) return res.status(404).json({ message: "Relatório geral não encontrado" });
+      const dados = await buildRelatorioGeral(rel, periodoDaQuery(req.query.periodo));
+
+      // Excel em pt-BR abre CSV com ";" e vírgula decimal.
+      const n = (v: number | null) => (v === null ? "" : v.toFixed(2).replace(".", ","));
+      const esc = (v: string | number | null) => {
+        const s = v === null ? "" : String(v);
+        return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
       };
-
-      const headers = ["Cliente", "UC", "Consumo (kWh)", "Valor Pago", "Economia", "Lucro"];
-      const rows = relatorio.detalhamentoPorCliente.map(r => [
-        r.clienteNome,
-        r.unidadeConsumidora,
-        r.consumoTotal.toFixed(2),
-        r.valorPago.toFixed(2),
-        r.economia.toFixed(2),
-        r.lucro.toFixed(2),
+      const headers = [
+        "Usina", "Contrato", "Cliente", "UC", "Desconto (%)", "Consumo (kWh)", "Saldo (kWh)",
+        "Preço kWh fatura", "Entrou na conta", "Pago Equatorial", "Lucro", "Economia cliente", "No relatório",
+      ];
+      const rows = dados.clientes.map((c) => [
+        c.usinaNome, c.numeroContrato, c.nome, c.unidadeConsumidora, n(c.desconto), n(c.consumoKwh),
+        n(c.saldoKwh), c.precoKwh === null ? "" : c.precoKwh.toFixed(6).replace(".", ","), n(c.receita),
+        n(c.pagoEquatorial), n(c.lucro), n(c.economia), c.incluida ? "Sim" : "Não",
       ]);
-
-      const csv = [headers, ...rows].map(cols => cols.map(escapeCsv).join(",")).join("\n");
-      const filename = `relatorio_${String(periodo || "todos").replace("/", "_")}.csv`;
-
-      // BOM para o Excel reconhecer UTF-8 (acentos nos nomes dos clientes)
+      const t = dados.totais;
+      const resumo = [
+        [],
+        ["Resumo", dados.relatorio.nome, dados.periodo],
+        ["Entrou na conta", n(t.receita)],
+        ["Pago Equatorial", n(t.pagoEquatorial)],
+        ["Lucro bruto", n(t.lucroBruto)],
+        ...dados.ajustes.map((a) => [
+          `${a.sinal === "receita" ? "+" : "-"} ${a.label} (${a.origemTipo === "geral" ? "geral" : a.origem})`,
+          n(a.sinal === "receita" ? a.valor : -a.valor),
+        ]),
+        ["Lucro líquido", n(t.lucroLiquido)],
+      ];
+      const csv = [headers, ...rows, ...resumo].map((cols) => cols.map(esc).join(";")).join("\n");
+      const filename = `relatorio_geral_${dados.periodo.replace("/", "_")}.csv`;
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
       res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
       res.send("﻿" + csv);
     } catch (error) {
-      console.error("Error exporting report CSV:", error);
-      res.status(500).json({ message: "Failed to export report" });
+      console.error("Error exporting relatório geral CSV:", error);
+      res.status(500).json({ message: "Falha ao exportar relatório geral" });
+    }
+  });
+
+  app.post("/api/relatorios-gerais/:id/pdf", requireAuth, requireAdmin, async (req: any, res) => {
+    try {
+      const rel = await storage.getRelatorioGeral(req.params.id);
+      if (!rel) return res.status(404).json({ message: "Relatório geral não encontrado" });
+      const dados = await buildRelatorioGeral(rel, periodoDaQuery(req.body?.periodo));
+
+      const outputDir = path.join(process.cwd(), "uploads", "relatorios_gerais");
+      await fsPromises.mkdir(outputDir, { recursive: true });
+      const outputFilename = `relatorio_geral_${dados.periodo.replace("/", "_")}_${Date.now()}.pdf`;
+      const outputPath = path.join(outputDir, outputFilename);
+
+      // JSON vai pelo stdin: com muitos clientes passaria do limite de um argumento.
+      const py = spawn("python3", [
+        path.join(process.cwd(), "server", "scripts", "generate_relatorio_geral.py"),
+        "-",
+        outputPath,
+      ]);
+      let stdout = "";
+      let stderr = "";
+      py.stdout.on("data", (d) => (stdout += d.toString()));
+      py.stderr.on("data", (d) => (stderr += d.toString()));
+      py.stdin.on("error", () => {}); // erro aparece no "close"/"error" abaixo
+      py.stdin.end(JSON.stringify(dados));
+
+      let respondido = false;
+      py.on("error", (err) => {
+        console.error("Relatório geral PDF spawn error:", err);
+        if (!respondido) {
+          respondido = true;
+          res.status(500).json({ message: "Falha ao gerar PDF do relatório geral" });
+        }
+      });
+      py.on("close", async (code) => {
+        if (respondido) return;
+        respondido = true;
+        if (code !== 0) {
+          console.error("Relatório geral PDF failed:", stderr || stdout);
+          return res.status(500).json({ message: "Falha ao gerar PDF do relatório geral" });
+        }
+        await logAction(req.userId, "gerar_relatorio", "relatorio_geral", rel.id, { periodo: dados.periodo });
+        res.json({
+          success: true,
+          downloadUrl: `/api/relatorios/download/geral/${encodeURIComponent(outputFilename)}`,
+        });
+      });
+    } catch (error) {
+      console.error("Error generating relatório geral PDF:", error);
+      res.status(500).json({ message: "Falha ao gerar PDF do relatório geral" });
     }
   });
 

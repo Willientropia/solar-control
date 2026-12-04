@@ -114,6 +114,19 @@ import { setupCronJobs } from "./cron";
         updated_at TIMESTAMP DEFAULT NOW()
       );
     `);
+    // Relatório geral (várias usinas). Só cria a tabela nova; não mexe nas existentes.
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS relatorios_gerais (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        nome TEXT NOT NULL,
+        usina_ids JSONB,
+        itens_extras JSONB,
+        faturas_override JSONB,
+        incluir_extras_usinas BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMP DEFAULT NOW(),
+        updated_at TIMESTAMP DEFAULT NOW()
+      );
+    `);
     log("Migração configurações de relatório verificada e aplicada.");
   } catch (err) {
     console.error("Failed to apply relatório config migration:", err);

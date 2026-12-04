@@ -276,6 +276,42 @@ export const insertRelatorioConfigSchema = createInsertSchema(relatorioConfigs, 
 export type InsertRelatorioConfig = z.infer<typeof insertRelatorioConfigSchema>;
 export type RelatorioConfig = typeof relatorioConfigs.$inferSelect;
 
+// ============ RELATÓRIO GERAL (várias usinas num relatório só) ============
+// Despesa/receita do relatório geral. Igual ao item extra da usina, mais:
+// mesReferencia: null = vale para todo mês; "Out/2026" = só naquele mês.
+export const itemExtraGeralSchema = itemExtraSchema.extend({
+  mesReferencia: z.string().nullable().optional(),
+});
+export type ItemExtraGeral = z.infer<typeof itemExtraGeralSchema>;
+
+export const relatoriosGerais = pgTable("relatorios_gerais", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  nome: text("nome").notNull(),
+  usinaIds: jsonb("usina_ids").$type<string[]>(),
+  itensExtras: jsonb("itens_extras").$type<ItemExtraGeral[]>(),
+  // Escolha de faturas só deste relatório: { [faturaId]: true | false }.
+  // Fatura sem entrada segue o "incluir no relatório" da própria usina.
+  faturasOverride: jsonb("faturas_override").$type<Record<string, boolean>>(),
+  // Soma também os itens extras configurados em cada usina.
+  incluirExtrasUsinas: boolean("incluir_extras_usinas").notNull().default(true),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const insertRelatorioGeralSchema = createInsertSchema(relatoriosGerais, {
+  nome: z.string().trim().min(1, "Nome é obrigatório"),
+  usinaIds: z.array(z.string()).min(1, "Selecione ao menos uma usina"),
+  itensExtras: z.array(itemExtraGeralSchema).optional(),
+  faturasOverride: z.record(z.string(), z.boolean()).optional(),
+}).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export type InsertRelatorioGeral = z.infer<typeof insertRelatorioGeralSchema>;
+export type RelatorioGeral = typeof relatoriosGerais.$inferSelect;
+
 // ============ LOGS DE AUDITORIA (Audit Logs) ============
 export const auditLogs = pgTable("audit_logs", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),

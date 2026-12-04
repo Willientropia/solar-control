@@ -5,6 +5,7 @@ import {
   geracaoMensal,
   precosKwh,
   relatorioConfigs,
+  relatoriosGerais,
   auditLogs,
   userProfiles,
   type Usina,
@@ -19,6 +20,8 @@ import {
   type InsertPrecoKwh,
   type RelatorioConfig,
   type InsertRelatorioConfig,
+  type RelatorioGeral,
+  type InsertRelatorioGeral,
   type AuditLog,
   type InsertAuditLog,
   type UserProfile,
@@ -71,6 +74,14 @@ export interface IStorage {
   // Configurações de Relatório (por Usina)
   getRelatorioConfig(usinaId: string): Promise<RelatorioConfig | undefined>;
   upsertRelatorioConfig(usinaId: string, data: Partial<InsertRelatorioConfig>): Promise<RelatorioConfig>;
+
+  // Relatórios gerais (várias usinas)
+  getRelatoriosGerais(): Promise<RelatorioGeral[]>;
+  getRelatorioGeral(id: string): Promise<RelatorioGeral | undefined>;
+  createRelatorioGeral(data: InsertRelatorioGeral): Promise<RelatorioGeral>;
+  updateRelatorioGeral(id: string, data: Partial<InsertRelatorioGeral>): Promise<RelatorioGeral | undefined>;
+  setRelatorioGeralFatura(id: string, faturaId: string, incluir: boolean | null): Promise<RelatorioGeral | undefined>;
+  deleteRelatorioGeral(id: string): Promise<boolean>;
 
   // Audit Logs
   getAuditLogs(limit?: number): Promise<(AuditLog & { user?: User })[]>;
@@ -492,6 +503,61 @@ export class DatabaseStorage implements IStorage {
       })
       .returning();
     return config;
+  }
+
+  // ==================== RELATÓRIOS GERAIS ====================
+  async getRelatoriosGerais(): Promise<RelatorioGeral[]> {
+    return db.select().from(relatoriosGerais).orderBy(relatoriosGerais.nome);
+  }
+
+  async getRelatorioGeral(id: string): Promise<RelatorioGeral | undefined> {
+    const [rel] = await db.select().from(relatoriosGerais).where(eq(relatoriosGerais.id, id));
+    return rel;
+  }
+
+  async createRelatorioGeral(data: InsertRelatorioGeral): Promise<RelatorioGeral> {
+    const [rel] = await db.insert(relatoriosGerais).values(data).returning();
+    return rel;
+  }
+
+  async updateRelatorioGeral(
+    id: string,
+    data: Partial<InsertRelatorioGeral>,
+  ): Promise<RelatorioGeral | undefined> {
+    const [rel] = await db
+      .update(relatoriosGerais)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(relatoriosGerais.id, id))
+      .returning();
+    return rel;
+  }
+
+  /**
+   * Marca uma fatura como incluída/excluída só neste relatório. incluir = null
+   * apaga a escolha e a fatura volta a seguir o relatório da usina. Feito no
+   * próprio UPDATE para dois cliques seguidos não se sobrescreverem.
+   */
+  async setRelatorioGeralFatura(
+    id: string,
+    faturaId: string,
+    incluir: boolean | null,
+  ): Promise<RelatorioGeral | undefined> {
+    const atual = sql`COALESCE(${relatoriosGerais.faturasOverride}, '{}'::jsonb)`;
+    const novo =
+      incluir === null
+        ? sql`${atual} - ${faturaId}::text`
+        : sql`${atual} || jsonb_build_object(${faturaId}::text, ${incluir}::boolean)`;
+    const [rel] = await db
+      .update(relatoriosGerais)
+      .set({ faturasOverride: novo as any, updatedAt: new Date() })
+      .where(eq(relatoriosGerais.id, id))
+      .returning();
+    return rel;
+  }
+
+  async deleteRelatorioGeral(id: string): Promise<boolean> {
+    await db.delete(relatoriosGerais).where(eq(relatoriosGerais.id, id));
+    return true;
   }
 
   async getUsersWithProfiles(): Promise<(User & { profile?: UserProfile })[]> {

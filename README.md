@@ -13,7 +13,8 @@ Sistema de controle de faturas e de geração de energia para a gestão de créd
 | **Geração** | Geração mensal de cada usina |
 | **Preços kWh** | Tarifa do mês, usada nos cálculos e na simulação |
 | **Simulação** | Mostra a um cliente novo quanto ele economizaria, com PDF |
-| **Relatórios, Auditoria, Usuários** | Relatórios configuráveis, histórico de alterações e controle de acesso |
+| **Relatórios** | Relatório geral: várias usinas somadas num mês (entrou na conta, pago à Equatorial, lucro), com despesas, escolha de faturas, PDF e CSV |
+| **Auditoria, Usuários** | Histórico de alterações e controle de acesso |
 
 Exportação e importação completas em Excel, e backup automático do Postgres.
 
