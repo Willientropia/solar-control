@@ -1,5 +1,6 @@
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
+import { randomBytes } from 'crypto';
 import { db } from '../db';
 import { users, refreshTokens, organizations, organizationMembers } from '../../shared/schema';
 import { eq, and } from 'drizzle-orm';
@@ -90,7 +91,7 @@ export function generateAccessToken(payload: TokenPayload): string {
  */
 function generateRefreshTokenString(): string {
   // Gerar token aleatório seguro
-  return require('crypto').randomBytes(64).toString('hex');
+  return randomBytes(64).toString('hex');
 }
 
 /**
